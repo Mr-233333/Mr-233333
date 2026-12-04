@@ -1,0 +1,61 @@
+name: Update profile visuals
+
+on:
+  schedule:
+    - cron: '23 20 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/update-profile.yml
+      - scripts/generate-profile-stats.py
+
+permissions:
+  contents: write
+
+concurrency:
+  group: profile-visuals
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Mr-233333/Mr-233333' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Generate visuals from public GitHub data
+        run: python3 scripts/generate-profile-stats.py "$RUNNER_TEMP/profile-visuals"
+      - name: Publish changes to output
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="https://github.com/Mr-233333/Mr-233333"
+          [[ "$GITHUB_REPOSITORY" == "Mr-233333/Mr-233333" && "$GITHUB_REF" == "refs/heads/main" ]]
+          [[ "$(git rev-parse --show-toplevel)" == "$GITHUB_WORKSPACE" ]]
+          [[ "$(git remote get-url origin)" == "$expected" ]]
+          [[ "$(git remote get-url --push origin)" == "$expected" ]]
+          publish="$RUNNER_TEMP/profile-output-worktree"
+          if git ls-remote --exit-code --heads origin refs/heads/output >/dev/null; then
+            git fetch --no-tags origin refs/heads/output
+            git worktree add -b output "$publish" FETCH_HEAD
+          else
+            status=$?
+            [[ "$status" == 2 ]] || exit "$status"
+            git worktree add --detach "$publish" HEAD
+            git -C "$publish" switch --orphan output
+          fi
+
+          cp "$RUNNER_TEMP/profile-visuals/activity-light.svg" "$RUNNER_TEMP/profile-visuals/activity-dark.svg" "$publish/"
+          git -C "$publish" add -- activity-light.svg activity-dark.svg
+          if git -C "$publish" diff --cached --quiet; then
+            echo "Profile visuals are up to date."
+            exit 0
+          fi
+          [[ "$(git -C "$publish" rev-parse --show-toplevel)" == "$publish" ]]
+          [[ "$(git -C "$publish" branch --show-current)" == "output" ]]
+          [[ "$(git -C "$publish" remote get-url --push origin)" == "$expected" ]]
+          git -C "$publish" -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'Refresh profile visuals'
+          git -C "$publish" push origin HEAD:refs/heads/output
